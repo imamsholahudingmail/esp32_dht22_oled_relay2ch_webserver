@@ -11,6 +11,12 @@ Program ini memiliki fungsi:
 5. Menampilkan data suhu dan kelembaban melalui Web Server.
 6. Relay 1 aktif ketika suhu berada di antara 29°C sampai 32°C.
 7. Relay 2 aktif ketika kelembaban berada di antara 80% sampai 90%.
+8. Tombol pengaturan batas suhu minimum dan maksimum.
+9. Tombol pengaturan batas kelembaban minimum dan maksimum.
+10. Tombol SIMPAN PENGATURAN untuk menerapkan nilai baru.
+11. Status Relay 1 dan Relay 2 diperbarui otomatis sesuai batas yang ditentukan.
+12. OLED tetap menampilkan suhu dan kelembaban aktual.
+13. Web Server memperbarui data sensor secara otomatis setiap 2 detik.
 
 ## **1. Konfigurasi pin ESP32**
 
@@ -44,6 +50,7 @@ Tambahan library:
 
 ```
 
+
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Wire.h>
@@ -51,66 +58,197 @@ Tambahan library:
 #include <Adafruit_SSD1306.h>
 #include <DHT.h>
 
-// =================================
-// KONFIGURASI WIFI ACCESS POINT
-// =================================
+// =====================================
+// WIFI ACCESS POINT
+// =====================================
 
 const char* ssid = "ESP32_MONITORING";
 const char* password = "12345678";
 
 WebServer server(80);
 
-// =================================
-// KONFIGURASI OLED
-// =================================
+// =====================================
+// OLED 0.96
+// =====================================
 
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
 #define OLED_RESET -1
 
 Adafruit_SSD1306 display(
-  SCREEN_WIDTH,
-  SCREEN_HEIGHT,
-  &Wire,
-  OLED_RESET
+  SCREEN_WIDTH, SCREEN_HEIGHT,
+  &Wire, OLED_RESET
 );
 
-// =================================
-// KONFIGURASI SENSOR DHT22
-// =================================
+// =====================================
+// SENSOR DHT22
+// =====================================
 
 #define DHTPIN 14
 #define DHTTYPE DHT22
 
 DHT dht(DHTPIN, DHTTYPE);
 
-// =================================
-// KONFIGURASI RELAY
-// =================================
+// =====================================
+// PIN RELAY
+// =====================================
 
 #define RELAY_SUHU 26
 #define RELAY_HUMIDITY 27
 
-// Relay module umumnya aktif LOW
+// Relay aktif LOW
 #define RELAY_ON LOW
 #define RELAY_OFF HIGH
 
-// =================================
-// VARIABEL SENSOR
-// =================================
+// =====================================
+// NILAI SENSOR
+// =====================================
 
 float suhu = 0;
 float kelembaban = 0;
 
+bool sensorValid = false;
+
 bool relaySuhuStatus = false;
 bool relayHumidityStatus = false;
+
+// =====================================
+// PENGATURAN BATAS SENSOR
+// =====================================
+
+// Batas suhu awal
+float suhuMin = 29.0;
+float suhuMax = 32.0;
+
+// Batas kelembaban awal
+float humMin = 80.0;
+float humMax = 90.0;
+
+// =====================================
+// TIMER SENSOR
+// =====================================
 
 unsigned long previousMillis = 0;
 const long interval = 2000;
 
-// =================================
+// =====================================
+// KONTROL RELAY OTOMATIS
+// =====================================
+
+void kontrolRelay() {
+
+  if (!sensorValid) {
+
+    relaySuhuStatus = false;
+    relayHumidityStatus = false;
+
+  } else {
+
+    // Kontrol relay suhu
+    relaySuhuStatus =
+      (suhu >= suhuMin && suhu <= suhuMax);
+
+    // Kontrol relay kelembaban
+    relayHumidityStatus =
+      (kelembaban >= humMin &&
+       kelembaban <= humMax);
+  }
+
+  digitalWrite(
+    RELAY_SUHU,
+    relaySuhuStatus ? RELAY_ON : RELAY_OFF
+  );
+
+  digitalWrite(
+    RELAY_HUMIDITY,
+    relayHumidityStatus ? RELAY_ON : RELAY_OFF
+  );
+}
+
+// =====================================
+// MEMBACA SENSOR DHT22
+// =====================================
+
+void bacaSensor() {
+
+  float t = dht.readTemperature();
+  float h = dht.readHumidity();
+
+  if (isnan(t) || isnan(h)) {
+
+    sensorValid = false;
+
+    Serial.println("DHT22 ERROR!");
+
+  } else {
+
+    sensorValid = true;
+
+    suhu = t;
+    kelembaban = h;
+
+    Serial.print("Suhu: ");
+    Serial.print(suhu);
+    Serial.println(" C");
+
+    Serial.print("Kelembaban: ");
+    Serial.print(kelembaban);
+    Serial.println(" %");
+  }
+
+  kontrolRelay();
+}
+
+// =====================================
+// TAMPILAN OLED
+// =====================================
+
+void tampilOLED() {
+
+  display.clearDisplay();
+
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setTextSize(1);
+  display.setCursor(15, 0);
+  display.println("ESP32 MONITORING");
+
+  display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
+
+  // Suhu
+  display.setCursor(5, 17);
+  display.print("SUHU:");
+
+  display.setTextSize(2);
+  display.setCursor(5, 27);
+
+  if (sensorValid) {
+    display.print(suhu, 1);
+  } else {
+    display.print("--");
+  }
+
+  display.print(" C");
+
+  // Kelembaban
+  display.setTextSize(1);
+  display.setCursor(5, 51);
+  display.print("HUM: ");
+
+  if (sensorValid) {
+    display.print(kelembaban, 1);
+  } else {
+    display.print("--");
+  }
+
+  display.print(" %");
+
+  display.display();
+}
+
+// =====================================
 // HALAMAN WEB SERVER
-// =================================
+// =====================================
 
 void handleRoot() {
 
@@ -118,134 +256,351 @@ void handleRoot() {
   <!DOCTYPE html>
   <html>
   <head>
-    <meta name="viewport"
-    content="width=device-width, initial-scale=1">
 
-    <title>ESP32 Monitoring</title>
+  <meta name="viewport"
+  content="width=device-width, initial-scale=1">
 
-    <style>
-      body {
-        font-family: Arial;
-        text-align: center;
-        background: #eaf2f8;
-        margin: 0;
-        padding: 20px;
-      }
+  <title>ESP32 Monitoring</title>
 
-      h2 {
-        color: #154360;
-      }
+  <style>
 
-      .container {
-        max-width: 450px;
-        margin: auto;
-      }
+  body {
+    font-family: Arial;
+    background: #eaf2f8;
+    margin: 0;
+    padding: 15px;
+    text-align: center;
+  }
 
-      .card {
-        background: white;
-        padding: 20px;
-        margin: 15px 0;
-        border-radius: 15px;
-        box-shadow: 0 3px 10px #bbb;
-      }
+  .container {
+    max-width: 480px;
+    margin: auto;
+  }
 
-      .value {
-        font-size: 35px;
-        font-weight: bold;
-        color: #2874a6;
-      }
+  h2 {
+    color: #154360;
+  }
 
-      .status {
-        font-size: 20px;
-        font-weight: bold;
-      }
+  .card {
+    background: white;
+    padding: 18px;
+    margin: 15px 0;
+    border-radius: 15px;
+    box-shadow: 0 3px 10px #bbb;
+  }
 
-      .on {
-        color: green;
-      }
+  .value {
+    font-size: 35px;
+    font-weight: bold;
+    color: #2874a6;
+  }
 
-      .off {
-        color: red;
-      }
+  .status {
+    font-size: 17px;
+    font-weight: bold;
+    margin-top: 10px;
+  }
 
-      .footer {
-        font-size: 12px;
-        color: gray;
-      }
-    </style>
+  .on {
+    color: green;
+  }
+
+  .off {
+    color: red;
+  }
+
+  input {
+    width: 42%;
+    padding: 12px 5px;
+    margin: 5px;
+    border: 1px solid #aaa;
+    border-radius: 8px;
+    font-size: 17px;
+    text-align: center;
+    box-sizing: border-box;
+  }
+
+  button {
+    width: 95%;
+    padding: 13px;
+    margin-top: 12px;
+    background: #2471a3;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+
+  button:active {
+    background: #154360;
+  }
+
+  .save {
+    background: #239b56;
+  }
+
+  .info {
+    color: #666;
+    font-size: 13px;
+  }
+
+  #message {
+    font-weight: bold;
+    margin-top: 12px;
+  }
+
+  </style>
   </head>
 
   <body>
 
-    <div class="container">
+  <div class="container">
 
-      <h2>ESP32 MONITORING</h2>
-      <h3>Suhu dan Kelembaban</h3>
+  <h2>ESP32 MONITORING</h2>
+  <p>Monitoring Suhu dan Kelembaban</p>
 
-      <div class="card">
-        <h3>SUHU</h3>
-        <div class="value">
-          <span id="suhu">--</span> &deg;C
-        </div>
-        <p>Batas Relay: 29 - 32 &deg;C</p>
-        <div class="status" id="relaySuhu">--</div>
-      </div>
+  <!-- DATA SUHU -->
 
-      <div class="card">
-        <h3>KELEMBABAN</h3>
-        <div class="value">
-          <span id="humidity">--</span> %
-        </div>
-        <p>Batas Relay: 80 - 90 %</p>
-        <div class="status" id="relayHumidity">--</div>
-      </div>
+  <div class="card">
 
-      <p class="footer">
-        ESP32 Access Point Web Server
-      </p>
+    <h3>SUHU</h3>
 
+    <div class="value">
+      <span id="suhu">--</span> &deg;C
     </div>
 
-    <script>
+    <p class="info">
+      Batas: <span id="sMin">29</span> -
+      <span id="sMax">32</span> &deg;C
+    </p>
 
-      function updateData() {
+    <div class="status" id="relaySuhu">
+      RELAY SUHU OFF
+    </div>
 
-        fetch('/data')
-        .then(response => response.json())
-        .then(data => {
+  </div>
 
-          document.getElementById("suhu")
-          .innerHTML = data.suhu;
+  <!-- DATA KELEMBABAN -->
 
-          document.getElementById("humidity")
-          .innerHTML = data.humidity;
+  <div class="card">
 
-          let rs = document.getElementById("relaySuhu");
+    <h3>KELEMBABAN</h3>
 
-          rs.innerHTML = data.relaySuhu
-          ? "RELAY SUHU AKTIF"
-          : "RELAY SUHU NONAKTIF";
+    <div class="value">
+      <span id="humidity">--</span> %
+    </div>
 
-          rs.className = data.relaySuhu
-          ? "status on" : "status off";
+    <p class="info">
+      Batas: <span id="hMin">80</span> -
+      <span id="hMax">90</span> %
+    </p>
 
-          let rh = document.getElementById("relayHumidity");
+    <div class="status" id="relayHumidity">
+      RELAY HUMIDITY OFF
+    </div>
 
-          rh.innerHTML = data.relayHumidity
-          ? "RELAY HUMIDITY AKTIF"
-          : "RELAY HUMIDITY NONAKTIF";
+  </div>
 
-          rh.className = data.relayHumidity
-          ? "status on" : "status off";
+  <!-- PENGATURAN SUHU -->
 
-        });
+  <div class="card">
+
+    <h3>PENGATURAN BATAS SUHU</h3>
+
+    <p>Batas Suhu Minimum (&deg;C)</p>
+
+    <input type="number"
+    id="suhuMin" step="0.1" min="0" max="80"
+    value="29">
+
+    <p>Batas Suhu Maksimum (&deg;C)</p>
+
+    <input type="number"
+    id="suhuMax" step="0.1" min="0" max="80"
+    value="32">
+
+  </div>
+
+  <!-- PENGATURAN KELEMBABAN -->
+
+  <div class="card">
+
+    <h3>PENGATURAN BATAS KELEMBABAN</h3>
+
+    <p>Batas Kelembaban Minimum (%)</p>
+
+    <input type="number"
+    id="humMin" step="0.1" min="0" max="100"
+    value="80">
+
+    <p>Batas Kelembaban Maksimum (%)</p>
+
+    <input type="number"
+    id="humMax" step="0.1" min="0" max="100"
+    value="90">
+
+    <button class="save" onclick="simpanPengaturan()">
+      SIMPAN PENGATURAN
+    </button>
+
+    <div id="message"></div>
+
+  </div>
+
+  <p class="info">
+    ESP32 Access Point Web Server
+  </p>
+
+  </div>
+
+  <script>
+
+  // =================================
+  // MEMBACA DATA SENSOR
+  // =================================
+
+  function updateData() {
+
+    fetch('/data')
+    .then(response => response.json())
+    .then(data => {
+
+      if (data.valid) {
+
+        document.getElementById("suhu").innerHTML =
+          data.suhu;
+
+        document.getElementById("humidity").innerHTML =
+          data.humidity;
+
+      } else {
+
+        document.getElementById("suhu").innerHTML = "--";
+        document.getElementById("humidity").innerHTML = "--";
       }
 
-      setInterval(updateData, 2000);
+      document.getElementById("sMin").innerHTML =
+        data.suhuMin;
 
-      updateData();
+      document.getElementById("sMax").innerHTML =
+        data.suhuMax;
 
-    </script>
+      document.getElementById("hMin").innerHTML =
+        data.humMin;
+
+      document.getElementById("hMax").innerHTML =
+        data.humMax;
+
+      let rs = document.getElementById("relaySuhu");
+
+      rs.innerHTML = data.relaySuhu
+        ? "RELAY SUHU ON"
+        : "RELAY SUHU OFF";
+
+      rs.className = data.relaySuhu
+        ? "status on" : "status off";
+
+      let rh = document.getElementById("relayHumidity");
+
+      rh.innerHTML = data.relayHumidity
+        ? "RELAY HUMIDITY ON"
+        : "RELAY HUMIDITY OFF";
+
+      rh.className = data.relayHumidity
+        ? "status on" : "status off";
+
+    })
+    .catch(error => {
+      console.log("Gagal mengambil data");
+    });
+  }
+
+  // =================================
+  // SIMPAN PENGATURAN
+  // =================================
+
+  function simpanPengaturan() {
+
+    let sMin = parseFloat(
+      document.getElementById("suhuMin").value
+    );
+
+    let sMax = parseFloat(
+      document.getElementById("suhuMax").value
+    );
+
+    let hMin = parseFloat(
+      document.getElementById("humMin").value
+    );
+
+    let hMax = parseFloat(
+      document.getElementById("humMax").value
+    );
+
+    let msg = document.getElementById("message");
+
+    if (
+      !Number.isFinite(sMin) ||
+      !Number.isFinite(sMax) ||
+      !Number.isFinite(hMin) ||
+      !Number.isFinite(hMax) ||
+      sMin < 0 || sMax > 80 ||
+      hMin < 0 || hMax > 100 ||
+      sMin > sMax ||
+      hMin > hMax
+    ) {
+
+      msg.style.color = "red";
+      msg.innerHTML = "Nilai batas tidak valid!";
+      return;
+    }
+
+    let params = new URLSearchParams();
+
+    params.append("suhuMin", sMin);
+    params.append("suhuMax", sMax);
+    params.append("humMin", hMin);
+    params.append("humMax", hMax);
+
+    fetch('/save', {
+      method: 'POST',
+      headers: {
+        'Content-Type':
+          'application/x-www-form-urlencoded'
+      },
+      body: params.toString()
+    })
+
+    .then(response => response.json())
+
+    .then(data => {
+
+      msg.style.color = data.success ? "green" : "red";
+      msg.innerHTML = data.message;
+
+      if (data.success) {
+        updateData();
+      }
+
+    })
+
+    .catch(error => {
+
+      msg.style.color = "red";
+      msg.innerHTML = "Gagal menyimpan pengaturan!";
+
+    });
+
+  }
+
+  // Update setiap 2 detik
+  setInterval(updateData, 2000);
+
+  updateData();
+
+  </script>
 
   </body>
   </html>
@@ -254,21 +609,26 @@ void handleRoot() {
   server.send(200, "text/html", html);
 }
 
-// =================================
-// DATA SENSOR KE WEB
-// =================================
+// =====================================
+// DATA SENSOR KE WEB SERVER
+// =====================================
 
 void handleData() {
 
   String json = "{";
 
-  if (isnan(suhu) || isnan(kelembaban)) {
-    json += "\"suhu\":null,";
-    json += "\"humidity\":null,";
-  } else {
-    json += "\"suhu\":" + String(suhu, 1) + ",";
-    json += "\"humidity\":" + String(kelembaban, 1) + ",";
-  }
+  json += "\"valid\":";
+  json += sensorValid ? "true" : "false";
+  json += ",";
+
+  json += "\"suhu\":" + String(suhu, 1) + ",";
+  json += "\"humidity\":" + String(kelembaban, 1) + ",";
+
+  json += "\"suhuMin\":" + String(suhuMin, 1) + ",";
+  json += "\"suhuMax\":" + String(suhuMax, 1) + ",";
+
+  json += "\"humMin\":" + String(humMin, 1) + ",";
+  json += "\"humMax\":" + String(humMax, 1) + ",";
 
   json += "\"relaySuhu\":";
   json += relaySuhuStatus ? "true" : "false";
@@ -282,116 +642,75 @@ void handleData() {
   server.send(200, "application/json", json);
 }
 
-// =================================
-// MEMBACA SENSOR
-// =================================
+// =====================================
+// MENYIMPAN PENGATURAN DARI WEB
+// =====================================
 
-void bacaSensor() {
+void handleSave() {
 
-  float t = dht.readTemperature();
-  float h = dht.readHumidity();
+  if (
+    !server.hasArg("suhuMin") ||
+    !server.hasArg("suhuMax") ||
+    !server.hasArg("humMin") ||
+    !server.hasArg("humMax")
+  ) {
 
-  if (isnan(t) || isnan(h)) {
-    Serial.println("Gagal membaca sensor DHT22!");
-
-    // Matikan relay saat pembacaan gagal
-    relaySuhuStatus = false;
-    relayHumidityStatus = false;
-
-    digitalWrite(RELAY_SUHU, RELAY_OFF);
-    digitalWrite(RELAY_HUMIDITY, RELAY_OFF);
+    server.send(400, "application/json",
+      "{\"success\":false,\"message\":\"Data tidak lengkap!\"}");
 
     return;
   }
 
-  suhu = t;
-  kelembaban = h;
+  float newSuhuMin = server.arg("suhuMin").toFloat();
+  float newSuhuMax = server.arg("suhuMax").toFloat();
+
+  float newHumMin = server.arg("humMin").toFloat();
+  float newHumMax = server.arg("humMax").toFloat();
+
+  // Validasi nilai
+  if (
+    newSuhuMin < 0 || newSuhuMax > 80 ||
+    newHumMin < 0 || newHumMax > 100 ||
+    newSuhuMin > newSuhuMax ||
+    newHumMin > newHumMax
+  ) {
+
+    server.send(400, "application/json",
+      "{\"success\":false,\"message\":\"Batas nilai tidak valid!\"}");
+
+    return;
+  }
+
+  // Memperbarui batas suhu
+  suhuMin = newSuhuMin;
+  suhuMax = newSuhuMax;
+
+  // Memperbarui batas kelembaban
+  humMin = newHumMin;
+  humMax = newHumMax;
+
+  // Langsung memperbarui kondisi relay
+  kontrolRelay();
+
+  Serial.println("PENGATURAN DIPERBARUI");
 
   Serial.print("Suhu: ");
-  Serial.print(suhu);
-  Serial.println(" C");
+  Serial.print(suhuMin);
+  Serial.print(" - ");
+  Serial.println(suhuMax);
 
-  Serial.print("Kelembaban: ");
-  Serial.print(kelembaban);
-  Serial.println(" %");
+  Serial.print("Humidity: ");
+  Serial.print(humMin);
+  Serial.print(" - ");
+  Serial.println(humMax);
 
-  // =================================
-  // KONTROL RELAY SUHU
-  // =================================
-
-  if (suhu >= 29.0 && suhu <= 32.0) {
-    relaySuhuStatus = true;
-    digitalWrite(RELAY_SUHU, RELAY_ON);
-  } else {
-    relaySuhuStatus = false;
-    digitalWrite(RELAY_SUHU, RELAY_OFF);
-  }
-
-  // =================================
-  // KONTROL RELAY KELEMBABAN
-  // =================================
-
-  if (kelembaban >= 80.0 && kelembaban <= 90.0) {
-    relayHumidityStatus = true;
-    digitalWrite(RELAY_HUMIDITY, RELAY_ON);
-  } else {
-    relayHumidityStatus = false;
-    digitalWrite(RELAY_HUMIDITY, RELAY_OFF);
-  }
-
+  server.send(200, "application/json",
+    "{\"success\":true,\"message\":\"Pengaturan berhasil disimpan!\"}");
 }
 
-// =================================
-// TAMPILAN OLED
-// =================================
-
-void tampilOLED() {
-
-  display.clearDisplay();
-
-  display.setTextColor(SSD1306_WHITE);
-
-  // Judul
-  display.setTextSize(1);
-  display.setCursor(15, 0);
-  display.println("ESP32 MONITORING");
-
-  display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
-
-  // Suhu
-  display.setCursor(5, 18);
-  display.println("SUHU");
-
-  display.setTextSize(2);
-  display.setCursor(5, 28);
-
-  if (isnan(suhu)) {
-    display.print("--");
-  } else {
-    display.print(suhu, 1);
-  }
-
-  display.print(" C");
-
-  // Kelembaban
-  display.setTextSize(1);
-  display.setCursor(5, 50);
-  display.print("HUM: ");
-
-  if (isnan(kelembaban)) {
-    display.print("--");
-  } else {
-    display.print(kelembaban, 1);
-  }
-
-  display.print(" %");
-
-  display.display();
-}
-
-// =================================
+// =====================================
 // SETUP
-// =================================
+// =====================================
 
 void setup() {
 
@@ -404,10 +723,10 @@ void setup() {
   digitalWrite(RELAY_SUHU, RELAY_OFF);
   digitalWrite(RELAY_HUMIDITY, RELAY_OFF);
 
-  // Inisialisasi DHT22
+  // Sensor
   dht.begin();
 
-  // Inisialisasi OLED
+  // OLED
   Wire.begin(21, 22);
 
   if (!display.begin(
@@ -419,23 +738,16 @@ void setup() {
   }
 
   display.clearDisplay();
-
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(15, 20);
   display.println("ESP32 MONITORING");
-
   display.setCursor(30, 35);
   display.println("STARTING...");
-
   display.display();
 
-  // =================================
-  // MEMBUAT ACCESS POINT
-  // =================================
-
+  // Access Point
   WiFi.mode(WIFI_AP);
-
   WiFi.softAP(ssid, password);
 
   Serial.println();
@@ -450,23 +762,27 @@ void setup() {
   Serial.print("IP Address: ");
   Serial.println(WiFi.softAPIP());
 
-  // =================================
-  // ROUTE WEB SERVER
-  // =================================
-
-  server.on("/", handleRoot);
-  server.on("/data", handleData);
+  // Web Server
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/data", HTTP_GET, handleData);
+  server.on("/save", HTTP_POST, handleSave);
 
   server.begin();
 
-  Serial.println("Web Server Aktif!");
+  Serial.println("WEB SERVER AKTIF");
 
   delay(2000);
+
+  // Pembacaan awal sensor
+  bacaSensor();
+  tampilOLED();
+
+  previousMillis = millis();
 }
 
-// =================================
+// =====================================
 // LOOP
-// =================================
+// =====================================
 
 void loop() {
 
@@ -482,10 +798,23 @@ void loop() {
 
     tampilOLED();
   }
-
 }
 
+
 ```
+2. Contoh tampilan pengaturan pada HP
+<img width="615" height="550" alt="image" src="https://github.com/user-attachments/assets/f53bc847-d770-4c9f-b607-de6fbc89f903" />
+3. Contoh perubahan pengaturan
+Pengaturan	Nilai awal	Nilai baru
+Suhu minimum	29°C	27°C
+Suhu maksimum	32°C	30°C
+Kelembaban minimum	80%	70%
+Kelembaban maksimum	90%	85%
+
+Setelah tombol SIMPAN PENGATURAN ditekan, ESP32 langsung menggunakan nilai baru.
+5. 
+
+
 
 ## **4. Cara kerja sistem relay**
 
@@ -553,7 +882,8 @@ Tampilan monitoring melalui browser HP.
 
 ## **7. Diagram alur sistem**
 
-<img width="539" height="603" alt="image" src="https://github.com/user-attachments/assets/f9dd2ede-2879-4f03-b123-dbabb475d1e3" />
+<img width="592" height="529" alt="image" src="https://github.com/user-attachments/assets/220cc0a3-5c5d-486b-a5b6-d102471df68c" />
+
 
 
 **Catatan keselamatan dan penggunaan:**
